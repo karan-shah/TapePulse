@@ -2,8 +2,8 @@ name: Market Wire — Free Stock News Alerts
 
 on:
   schedule:
-    # Every 5 minutes (GitHub Actions minimum cron interval) Mon-Fri during US pre-market, regular, and after-hours (11:00-23:55 UTC)
-    - cron: "*/5 11-23 * * 1-5"
+    # Every 5 minutes (GitHub Actions minimum cron interval), 24/7
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 concurrency:

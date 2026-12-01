@@ -26,9 +26,9 @@ For EACH input item (matched by "idx"), evaluate:
 2. category: one of ["MACRO", "EARNINGS", "WATCHLIST", "M&A", "REGULATORY", "MOVER", "BREAKING", "MARKETS"]
 3. sentiment: one of ["BULLISH", "BEARISH", "NEUTRAL"] (for equities / affected ticker)
 4. tickers: array of up to 5 relevant US ticker symbols (uppercase, no $ sign, e.g. ["NVDA", "AMD"]). Empty array if broad macro with no single ticker.
-5. headline: crisp, punchy terminal-style headline (max 110 chars, no clickbait).
-6. summary: 1-2 tight, factual sentences explaining what happened and the key numbers/facts.
-7. market_impact: 1 short phrase (max 90 chars) explaining why it matters or which sector/tickers react.
+5. headline: crisp, punchy terminal-style headline (max 95 chars, no clickbait, no publisher name).
+6. summary: 1 tight, factual sentence (max 160 chars) adding key numbers/context NOT already in the headline. Leave empty "" if the input adds nothing beyond the headline.
+7. market_impact: 1 short directional takeaway (max 85 chars) explaining why it matters or which sector/tickers react.
 
 Return ONLY valid JSON with this exact schema:
 {
@@ -186,7 +186,8 @@ def _parse_ai_results(
 
         is_wl = item.is_watchlist_hit or any(t in watchlist_set for t in tickers)
         headline = str(entry.get("headline") or item.title).strip()[:140]
-        summary = str(entry.get("summary") or item.summary or item.title).strip()[:450]
+        raw_summary = entry.get("summary")
+        summary = (str(raw_summary).strip() if raw_summary is not None else item.summary.strip())[:320]
         impact = str(entry.get("market_impact") or "Market-moving catalyst.").strip()[:140]
         route = determine_channel_route(category, is_wl, item.is_mover_event)
 

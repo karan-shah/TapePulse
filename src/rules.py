@@ -229,7 +229,7 @@ def build_rule_alert(item: NewsItem) -> TriagedAlert:
             impact = "Notable market-moving headline."
         scored_by = "rules"
 
-    summary = item.summary if item.summary else item.title
+    summary = item.summary.strip() if item.summary else ""
     route = determine_channel_route(category, item.is_watchlist_hit, item.is_mover_event)
 
     return TriagedAlert(

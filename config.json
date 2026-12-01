@@ -53,7 +53,7 @@
     },
     {
       "name": "Yahoo Finance",
-      "url": "https://finance.yahoo.com/news/rssindex",
+      "url": "https://news.google.com/rss/search?q=site:finance.yahoo.com+when:4h&hl=en-US&gl=US&ceid=US:en",
       "category": "MARKETS",
       "enabled": true
     },
@@ -82,7 +82,7 @@
       "enabled": true
     }
   ],
-  "yahoo_watchlist_rss": true,
+  "watchlist_rss": true,
   "finnhub": {
     "enabled": true,
     "general_news": true,

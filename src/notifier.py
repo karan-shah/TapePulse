@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -50,48 +51,74 @@ def pick_embed_color(alert: TriagedAlert) -> int:
     return COLOR_NEUTRAL
 
 
+def _summary_repeats_headline(headline: str, summary: str) -> bool:
+    """Avoid showing a summary quote if it just repeats the headline."""
+    if not summary or not summary.strip():
+        return True
+    h_norm = re.sub(r"[^a-z0-9]+", "", headline.lower())
+    s_norm = re.sub(r"[^a-z0-9]+", "", summary.lower())
+    if not s_norm or s_norm == h_norm:
+        return True
+    return h_norm in s_norm and len(s_norm) <= len(h_norm) + 25
+
+
 def build_discord_payload(alert: TriagedAlert) -> Dict[str, Any]:
-    """Build a crisp, terminal-style Discord webhook JSON payload."""
+    """Build a crisp, glanceable terminal-style Discord embed card."""
     sent_icon = SENTIMENT_EMOJI.get(alert.sentiment, "🟡")
     cat_icon = CATEGORY_EMOJI.get(alert.category, "🗞️")
-    urgent_prefix = "🚨 BREAKING: " if alert.is_urgent else ""
 
-    title = f"{urgent_prefix}{alert.headline_short}"[:250]
-    author_line = (
-        f"{sent_icon} {alert.sentiment}  •  {cat_icon} {alert.category}  •  "
-        f"Signal {alert.importance_score}/10"
-    )
+    # 1. Top status bar: urgency (if 9-10), sentiment, category, signal score
+    header_parts = []
+    if alert.is_urgent:
+        header_parts.append("🚨 BREAKING")
+    header_parts.extend([
+        f"{sent_icon} {alert.sentiment}",
+        f"{cat_icon} {alert.category}",
+        f"★ {alert.importance_score}/10",
+    ])
+    author_line = "  │  ".join(header_parts)
 
-    description = f"{alert.bullet_summary}\n\n⚡ **Why it matters:** {alert.market_impact}"
-    tickers_display = (
-        " ".join(f"`${t}`" for t in alert.tickers[:5])
-        if alert.tickers
-        else "`Broad Market`"
-    )
+    # 2. Clean bold clickable headline
+    title_prefix = "🚨 " if alert.is_urgent else ""
+    title = f"{title_prefix}{alert.headline_short}"[:250]
+
+    # 3. Scannable body: Tickers -> Key takeaway (if distinct) -> Impact -> Compact metadata
+    if alert.tickers:
+        tickers_line = "🎯 " + "  ".join(f"`${t}`" for t in alert.tickers[:5])
+    else:
+        tickers_line = "🌐 `Broad Market`"
+
+    body_blocks = [tickers_line]
+
+    if not _summary_repeats_headline(alert.headline_short, alert.bullet_summary):
+        body_blocks.append(f"> {alert.bullet_summary.strip()}")
+
+    if alert.market_impact and alert.market_impact.strip():
+        body_blocks.append(f"⚡ **Impact:** {alert.market_impact.strip()}")
 
     unix_ts = alert.news_item.published_unix()
+    source_label = alert.news_item.source[:50]
+    link_label = "Quote ↗" if alert.news_item.is_mover_event else "Read ↗"
+    meta_line = f"📰 {source_label}  •  🕒 <t:{unix_ts}:R>  •  [{link_label}]({alert.news_item.url})"
+    body_blocks.append(meta_line)
+
+    description = "\n\n".join(body_blocks)
+
     embed: Dict[str, Any] = {
         "author": {"name": author_line},
         "title": title,
         "url": alert.news_item.url,
         "description": description[:4000],
         "color": pick_embed_color(alert),
-        "fields": [
-            {"name": "Tickers", "value": tickers_display, "inline": True},
-            {"name": "Source", "value": alert.news_item.source[:60], "inline": True},
-            {"name": "Published", "value": f"<t:{unix_ts}:R>", "inline": True},
-        ],
         "footer": {
-            "text": f"Market Wire • Triage: {alert.scored_by.upper()}",
+            "text": f"Market Wire  •  {alert.scored_by.upper()}",
         },
-        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
-    payload: Dict[str, Any] = {
+    return {
         "username": "Market Wire",
         "embeds": [embed],
     }
-    return payload
 
 
 def resolve_webhook_url(route: str) -> Optional[str]:
@@ -151,17 +178,20 @@ def format_terminal_preview(alert: TriagedAlert) -> str:
     """Readable terminal rendering for --dry-run mode."""
     sent_icon = SENTIMENT_EMOJI.get(alert.sentiment, "🟡")
     cat_icon = CATEGORY_EMOJI.get(alert.category, "🗞️")
-    tickers = " ".join(f"${t}" for t in alert.tickers) if alert.tickers else "Broad Market"
-    urgent = "🚨 BREAKING: " if alert.is_urgent else ""
+    tickers = " ".join(f"${t}" for t in alert.tickers[:5]) if alert.tickers else "Broad Market"
+    urgent = "🚨 BREAKING │ " if alert.is_urgent else ""
     lines = [
         "─" * 74,
-        f"{sent_icon} {alert.sentiment} | {cat_icon} {alert.category} | Score: {alert.importance_score}/10 | Route: #{alert.channel_route} | via {alert.scored_by}",
-        f"{urgent}{alert.headline_short}",
-        f"Summary : {alert.bullet_summary}",
-        f"Impact  : {alert.market_impact}",
-        f"Tickers : {tickers}  |  Source: {alert.news_item.source}",
-        f"Link    : {alert.news_item.url}",
+        f"{urgent}{sent_icon} {alert.sentiment} │ {cat_icon} {alert.category} │ ★ {alert.importance_score}/10 │ #{alert.channel_route}",
+        f"{alert.headline_short}",
+        f"🎯 {tickers}",
     ]
+    if not _summary_repeats_headline(alert.headline_short, alert.bullet_summary):
+        lines.append(f"   {alert.bullet_summary}")
+    lines.extend([
+        f"⚡ Impact: {alert.market_impact}",
+        f"📰 {alert.news_item.source} ({alert.scored_by.upper()}) • {alert.news_item.url}",
+    ])
     return "\n".join(lines)
 
 

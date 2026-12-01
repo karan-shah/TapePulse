@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote_plus
 
 import requests
 
@@ -71,6 +72,34 @@ def parse_datetime(raw: Optional[str]) -> datetime:
 
 def _local_name(tag: str) -> str:
     return tag.split("}", 1)[-1].lower() if "}" in tag else tag.lower()
+
+
+def _strip_source_suffix(title: str, source: str) -> str:
+    """Remove trailing ' - Publisher' or ' | Publisher' suffix added by aggregators like Google News."""
+    if not title or not source:
+        return title
+    for sep in (" - ", " | ", " — "):
+        suffix = f"{sep}{source}"
+        if title.lower().endswith(suffix.lower()):
+            cleaned = title[: -len(suffix)].strip()
+            if cleaned:
+                return cleaned
+    return title
+
+
+def _is_redundant_summary(title: str, summary: str, source: str) -> bool:
+    """Return True if summary merely repeats the headline (common in Google News RSS)."""
+    if not summary:
+        return True
+    norm_title = re.sub(r"[^a-z0-9]+", "", title.lower())
+    # Strip trailing source name from summary before comparing
+    trimmed = summary
+    if source and trimmed.lower().endswith(source.lower()):
+        trimmed = trimmed[: -len(source)].strip(" -|—\u00a0")
+    norm_summary = re.sub(r"[^a-z0-9]+", "", trimmed.lower())
+    if not norm_summary or norm_summary == norm_title:
+        return True
+    return norm_title in norm_summary and len(norm_summary) <= len(norm_title) + 25
 
 
 def parse_feed_xml(
@@ -149,6 +178,10 @@ def parse_feed_xml(
                 # Google News RSS embeds original publisher inside <source>
                 actual_source = child.text.strip()
         if title and url:
+            if actual_source != source_name:
+                title = _strip_source_suffix(title, actual_source)
+            if _is_redundant_summary(title, summary, actual_source):
+                summary = ""
             items.append(
                 NewsItem(
                     item_id=url_hash(url),
@@ -276,14 +309,17 @@ def fetch_all_news(config: Dict[str, Any]) -> List[NewsItem]:
             tasks.append((feed["name"], feed["url"], feed.get("category", "MARKETS"), None))
 
     watchlist: List[str] = [t.upper() for t in config.get("watchlist", [])]
-    if config.get("yahoo_watchlist_rss", True) and watchlist:
-        # Group into chunks of 5 tickers per Yahoo RSS request to stay fast & polite
+    watchlist_rss_enabled = config.get("watchlist_rss", config.get("yahoo_watchlist_rss", True))
+    max_age_hours = int(config.get("max_article_age_hours", 4))
+    if watchlist_rss_enabled and watchlist:
+        # Group into chunks of 5 tickers via Google News RSS (reliable & avoids Yahoo 429 limits)
         clean_tickers = [t for t in watchlist if not t.startswith("^")]
         for i in range(0, len(clean_tickers), 5):
             chunk = clean_tickers[i : i + 5]
             joined = ",".join(chunk)
-            url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={joined}&region=US&lang=en-US"
-            tasks.append((f"Yahoo Finance ({joined})", url, "WATCHLIST", None))
+            expr = f"({' OR '.join(chunk)}) (stock OR shares OR earnings OR ETF) when:{max_age_hours}h"
+            url = f"https://news.google.com/rss/search?q={quote_plus(expr)}&hl=en-US&gl=US&ceid=US:en"
+            tasks.append((f"Watchlist News ({joined})", url, "WATCHLIST", None))
 
     all_items: List[NewsItem] = []
     with ThreadPoolExecutor(max_workers=8) as pool:

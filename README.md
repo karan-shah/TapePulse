@@ -10,7 +10,7 @@ A 100% free, zero-subscription personal breaking-news wire (inspired by Caktus J
   1. Built-in rule engine immediately drops clickbait ("3 Stocks to Buy...", Motley Fool listicles, personal finance fluff).
   2. Batches all remaining candidates into **one** free-tier LLM call (**Google Gemini** or **Groq**, with automatic failover to the rule engine if no key is configured or rate-limited) to score importance (`1–10`), classify sentiment (`BULLISH` / `BEARISH` / `NEUTRAL`), and write a crisp terminal-style summary.
 - **Delivery:** Free **Discord Webhooks** with rich color-coded embeds (🟢 Bullish, 🔴 Bearish, 🟡 Macro, 🟣 Watchlist) and live relative timestamps.
-- **Hosting:** Run locally on your Mac (`--daemon`) **or** 100% free in the cloud via **GitHub Actions** (every 5 minutes during US market hours).
+- **Hosting:** Run locally on your Mac (`--daemon`) **or** 100% free in the cloud via **GitHub Actions** (every 5 minutes, 24/7).
 
 ---
 
@@ -70,7 +70,7 @@ No computer needs to stay on!
    - `GROQ_API_KEY` *(optional)*
    - `FINNHUB_API_KEY` *(optional)*
    - `DISCORD_WEBHOOK_MACRO`, `DISCORD_WEBHOOK_WATCHLIST`, `DISCORD_WEBHOOK_MOVERS` *(optional)*
-3. The included `.github/workflows/market_wire.yml` automatically polls every **5 minutes Mon–Fri** during US pre-market, regular hours, and after-hours (and caches `data/state.db` automatically across runs so you never get duplicate alerts).
+3. The included `.github/workflows/market_wire.yml` automatically polls every **5 minutes, 24/7** (and caches `data/state.db` automatically across runs so you never get duplicate alerts).
 4. You can also trigger a manual run anytime from **Actions → Market Wire → Run workflow**.
 
 ### Option B: Run Locally on Your Mac (Sub-2-Minute Latency)

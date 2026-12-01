@@ -62,6 +62,26 @@ class TestMarketWirePipeline(unittest.TestCase):
         self.assertIn("FOMC statement", atom_items[0].title)
         self.assertEqual(atom_items[0].published_at.year, 2026)
 
+    def test_google_news_rss_cleanup(self) -> None:
+        gnews_rss = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0">
+          <channel>
+            <item>
+              <title>Nvidia surges after blowout AI chip guidance - Reuters</title>
+              <link>https://news.google.com/rss/articles/abc123</link>
+              <description>&lt;a href="https://news.google.com/rss/articles/abc123"&gt;Nvidia surges after blowout AI chip guidance&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color="#6f6f6f"&gt;Reuters&lt;/font&gt;</description>
+              <pubDate>Mon, 30 Nov 2026 21:15:00 GMT</pubDate>
+              <source url="https://www.reuters.com">Reuters</source>
+            </item>
+          </channel>
+        </rss>
+        """
+        items = parse_feed_xml(gnews_rss, "Watchlist News (NVDA)", "WATCHLIST")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].source, "Reuters")
+        self.assertEqual(items[0].title, "Nvidia surges after blowout AI chip guidance")
+        self.assertEqual(items[0].summary, "")
+
     def test_url_canonicalization_and_fuzzy_dedup(self) -> None:
         u1 = "https://www.cnbc.com/story?utm_source=twitter&id=42"
         u2 = "https://www.cnbc.com/story?id=42&utm_campaign=breaking"
@@ -170,8 +190,29 @@ class TestMarketWirePipeline(unittest.TestCase):
         payload = build_discord_payload(alert)
         embed = payload["embeds"][0]
         self.assertEqual(embed["color"], COLOR_BULLISH)
-        self.assertTrue(embed["title"].startswith("🚨 BREAKING:"))
-        self.assertIn("`$NVDA`", embed["fields"][0]["value"])
+        self.assertIn("🚨 BREAKING", embed["author"]["name"])
+        self.assertTrue(embed["title"].startswith("🚨 "))
+        self.assertIn("`$NVDA`", embed["description"])
+        self.assertIn("> Nvidia topped EPS", embed["description"])
+        self.assertIn("⚡ **Impact:**", embed["description"])
+        self.assertIn("📰 CNBC", embed["description"])
+        self.assertNotIn("fields", embed)
+
+        # Redundant summary should be omitted from description
+        dup_alert = build_rule_alert(
+            NewsItem(
+                item_id="dup-sum",
+                title="Apple unveils M5 chip",
+                url="https://example.com/aapl",
+                source="CNBC",
+                published_at=datetime.now(timezone.utc),
+                summary="Apple unveils M5 chip",
+                tickers=["AAPL"],
+                rule_score=8,
+            )
+        )
+        dup_embed = build_discord_payload(dup_alert)["embeds"][0]
+        self.assertNotIn("\n> ", dup_embed["description"])
 
     def test_fallback_to_rules_without_keys(self) -> None:
         item = NewsItem(
