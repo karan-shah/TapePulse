@@ -1,0 +1,91 @@
+{
+  "watchlist": [
+    "NVDA",
+    "AAPL",
+    "MSFT",
+    "GOOGL",
+    "AMZN",
+    "META",
+    "TSLA",
+    "AMD",
+    "SPY",
+    "QQQ"
+  ],
+  "min_importance_score": 7,
+  "watchlist_score_boost": 2,
+  "max_article_age_hours": 4,
+  "max_alerts_per_run": 8,
+  "max_ai_candidates_per_run": 18,
+  "poll_interval_market_seconds": 120,
+  "poll_interval_offhours_seconds": 600,
+  "movers": {
+    "enabled": true,
+    "stock_move_pct_threshold": 4.0,
+    "index_move_pct_threshold": 1.5,
+    "vix_move_pct_threshold": 8.0,
+    "cooldown_minutes": 180,
+    "indices": ["SPY", "QQQ", "DIA", "IWM", "^VIX"]
+  },
+  "feeds": [
+    {
+      "name": "CNBC Top News",
+      "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+      "category": "BREAKING",
+      "enabled": true
+    },
+    {
+      "name": "CNBC Finance",
+      "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
+      "category": "MARKETS",
+      "enabled": true
+    },
+    {
+      "name": "CNBC Economy",
+      "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
+      "category": "MACRO",
+      "enabled": true
+    },
+    {
+      "name": "CNBC Earnings",
+      "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839135",
+      "category": "EARNINGS",
+      "enabled": true
+    },
+    {
+      "name": "Yahoo Finance",
+      "url": "https://finance.yahoo.com/news/rssindex",
+      "category": "MARKETS",
+      "enabled": true
+    },
+    {
+      "name": "MarketWatch Top Stories",
+      "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+      "category": "BREAKING",
+      "enabled": true
+    },
+    {
+      "name": "MarketWatch Real-Time",
+      "url": "https://feeds.content.dowjones.io/public/rss/mw_realtimeheadlines",
+      "category": "BREAKING",
+      "enabled": true
+    },
+    {
+      "name": "Federal Reserve",
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "category": "MACRO",
+      "enabled": true
+    },
+    {
+      "name": "Google News US Markets",
+      "url": "https://news.google.com/rss/search?q=(stock+market+OR+Federal+Reserve+OR+CPI+OR+earnings+OR+Wall+Street)+when:4h&hl=en-US&gl=US&ceid=US:en",
+      "category": "MARKETS",
+      "enabled": true
+    }
+  ],
+  "yahoo_watchlist_rss": true,
+  "finnhub": {
+    "enabled": true,
+    "general_news": true,
+    "watchlist_news": true
+  }
+}

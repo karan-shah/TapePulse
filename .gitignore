@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets & local runtime state
+.env
+data/
+*.db
+*.log
+
+# OS
+.DS_Store
