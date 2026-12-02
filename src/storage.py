@@ -12,10 +12,102 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 STOPWORDS: Set[str] = {
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
-    "in", "is", "it", "its", "of", "on", "or", "says", "say", "that", "the", "to",
-    "was", "were", "will", "with", "after", "amid", "into", "over", "under", "new",
-    "report", "reports", "update", "breaking", "news", "stock", "stocks", "shares",
-    "market", "markets", "us", "u", "s", "heres", "what", "why", "how",
+    "in", "is", "it", "its", "of", "on", "or", "says", "say", "said", "that", "the",
+    "to", "was", "were", "will", "with", "after", "amid", "into", "over", "under",
+    "new", "report", "reports", "reported", "update", "breaking", "news", "stock",
+    "stocks", "shares", "share", "market", "markets", "us", "u", "s", "heres", "what",
+    "why", "how", "more", "than", "about", "could", "would", "may", "can", "all",
+    "today", "week", "month", "year", "wall", "street", "key", "facts",
+}
+
+# Canonical financial & entity synonyms for stronger cross-outlet headline deduplication
+TOKEN_CANONICAL_MAP: dict[str, str] = {
+    "federal": "fed",
+    "reserve": "fed",
+    "fomc": "fed",
+    "powell": "powell",
+    "bps": "bps",
+    "basis": "bps",
+    "points": "bps",
+    "estimates": "est",
+    "estimate": "est",
+    "expectations": "est",
+    "expected": "est",
+    "forecasts": "est",
+    "forecast": "est",
+    "consensus": "est",
+    "earnings": "earn",
+    "profit": "earn",
+    "profits": "earn",
+    "quarterly": "qtr",
+    "quarter": "qtr",
+    "beats": "beat",
+    "beating": "beat",
+    "topped": "beat",
+    "tops": "beat",
+    "misses": "miss",
+    "missed": "miss",
+    "missing": "miss",
+    "raises": "raise",
+    "raised": "raise",
+    "raising": "raise",
+    "lifts": "raise",
+    "lifted": "raise",
+    "boosts": "raise",
+    "boosted": "raise",
+    "cuts": "cut",
+    "cutting": "cut",
+    "lowers": "cut",
+    "lowered": "cut",
+    "slashes": "cut",
+    "slashed": "cut",
+    "trims": "cut",
+    "surges": "surge",
+    "surged": "surge",
+    "surging": "surge",
+    "soars": "surge",
+    "soared": "surge",
+    "jumps": "surge",
+    "jumped": "surge",
+    "rallies": "surge",
+    "rallied": "surge",
+    "plunges": "drop",
+    "plunged": "drop",
+    "tumbles": "drop",
+    "tumbled": "drop",
+    "drops": "drop",
+    "dropped": "drop",
+    "dropping": "drop",
+    "falls": "drop",
+    "fell": "drop",
+    "falling": "drop",
+    "slides": "drop",
+    "sliding": "drop",
+    "sinks": "drop",
+    "slumps": "drop",
+    "rates": "rate",
+    "tariffs": "tariff",
+    "layoffs": "layoff",
+    "acquires": "acquire",
+    "acquired": "acquire",
+    "acquisition": "acquire",
+    "buyout": "acquire",
+    "merger": "merge",
+    "merging": "merge",
+    "nvidia": "nvda",
+    "tesla": "tsla",
+    "apple": "aapl",
+    "microsoft": "msft",
+    "alphabet": "googl",
+    "google": "googl",
+    "amazon": "amzn",
+    "facebook": "meta",
+    "broadcom": "avgo",
+    "netflix": "nflx",
+    "palantir": "pltr",
+    "boeing": "ba",
+    "intel": "intc",
+    "bitcoin": "btc",
 }
 
 TRACKING_PARAMS_PREFIXES = ("utm_", "fbclid", "gclid", "guccounter", "guce_", "ncid", "yptr", "ref", "mod")
@@ -49,10 +141,26 @@ def url_hash(url: str) -> str:
     return hashlib.sha256(canonicalize_url(url).encode("utf-8")).hexdigest()[:24]
 
 
+def _normalize_token(tok: str) -> str:
+    if tok in TOKEN_CANONICAL_MAP:
+        return TOKEN_CANONICAL_MAP[tok]
+    # Light plural normalization for longer words (e.g., chips -> chip, yields -> yield)
+    if len(tok) >= 5 and tok.endswith("s") and not tok.endswith(("ss", "us", "is")):
+        singular = tok[:-1]
+        return TOKEN_CANONICAL_MAP.get(singular, singular)
+    return tok
+
+
 def tokenize_headline(title: str) -> Set[str]:
-    """Extract normalized meaningful tokens from a headline for fuzzy dedup."""
+    """Extract normalized meaningful tokens from a headline for cross-outlet fuzzy dedup."""
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", title.lower())
-    tokens = {tok for tok in cleaned.split() if len(tok) >= 2 and tok not in STOPWORDS}
+    tokens: Set[str] = set()
+    for raw in cleaned.split():
+        if len(raw) < 2 or raw in STOPWORDS:
+            continue
+        norm = _normalize_token(raw)
+        if len(norm) >= 2 and norm not in STOPWORDS:
+            tokens.add(norm)
     return tokens
 
 
@@ -62,6 +170,37 @@ def jaccard_similarity(a: Set[str], b: Set[str]) -> float:
     inter = len(a & b)
     union = len(a | b)
     return inter / union if union else 0.0
+
+
+def overlap_similarity(a: Set[str], b: Set[str]) -> float:
+    """Szymkiewicz-Simpson overlap coefficient: catches short vs verbose headlines of the same story."""
+    if not a or not b:
+        return 0.0
+    denom = min(len(a), len(b))
+    return len(a & b) / denom if denom else 0.0
+
+
+def headlines_match(
+    tokens_a: Set[str],
+    tokens_b: Set[str],
+    similarity_threshold: float = 0.45,
+) -> bool:
+    """Return True if two tokenized headlines likely describe the same underlying news event."""
+    if not tokens_a or not tokens_b:
+        return False
+    inter = len(tokens_a & tokens_b)
+    if inter < 2:
+        return False
+    jacc = jaccard_similarity(tokens_a, tokens_b)
+    if jacc >= similarity_threshold:
+        return True
+    # Short headline contained inside a longer headline from another outlet
+    if inter >= 3 and overlap_similarity(tokens_a, tokens_b) >= 0.67:
+        return True
+    # Two longer headlines sharing 4+ distinct normalized terms
+    if inter >= 4 and jacc >= 0.35:
+        return True
+    return False
 
 
 class StateStore:
@@ -120,7 +259,7 @@ class StateStore:
         ]
         return self._recent_token_cache
 
-    def is_duplicate(self, url: str, title: str, similarity_threshold: float = 0.60) -> bool:
+    def is_duplicate(self, url: str, title: str, similarity_threshold: float = 0.45) -> bool:
         """Return True if URL was already seen or headline strongly matches a recent story."""
         h = url_hash(url)
         cur = self.conn.cursor()
@@ -129,15 +268,24 @@ class StateStore:
             return True
 
         tokens = tokenize_headline(title)
-        if len(tokens) >= 3:
-            for existing in self._load_recent_tokens(hours=24):
-                if jaccard_similarity(tokens, existing) >= similarity_threshold:
+        if len(tokens) >= 2:
+            for existing in self._load_recent_tokens(hours=36):
+                if headlines_match(tokens, existing, similarity_threshold=similarity_threshold):
                     return True
         return False
 
-    def mark_seen(self, url: str, title: str, source: str, alerted: bool = False) -> None:
+    def mark_seen(
+        self,
+        url: str,
+        title: str,
+        source: str,
+        alerted: bool = False,
+        extra_title: str = "",
+    ) -> None:
         h = url_hash(url)
         tokens = tokenize_headline(title)
+        if extra_title:
+            tokens |= tokenize_headline(extra_title)
         now = datetime.now(timezone.utc).isoformat()
         cur = self.conn.cursor()
         cur.execute(

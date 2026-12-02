@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from .models import NewsItem, TriagedAlert
+from .rules import format_ticker_tag
 
 logger = logging.getLogger("market_wire.notifier")
 
@@ -84,7 +85,7 @@ def build_discord_payload(alert: TriagedAlert) -> Dict[str, Any]:
 
     # 3. Scannable body: Tickers -> Key takeaway (if distinct) -> Impact -> Compact metadata
     if alert.tickers:
-        tickers_line = "🎯 " + "  ".join(f"`${t}`" for t in alert.tickers[:5])
+        tickers_line = "🎯 " + "  ".join(f"`{format_ticker_tag(t)}`" for t in alert.tickers[:6])
     else:
         tickers_line = "🌐 `Broad Market`"
 
@@ -178,7 +179,7 @@ def format_terminal_preview(alert: TriagedAlert) -> str:
     """Readable terminal rendering for --dry-run mode."""
     sent_icon = SENTIMENT_EMOJI.get(alert.sentiment, "🟡")
     cat_icon = CATEGORY_EMOJI.get(alert.category, "🗞️")
-    tickers = " ".join(f"${t}" for t in alert.tickers[:5]) if alert.tickers else "Broad Market"
+    tickers = " ".join(format_ticker_tag(t) for t in alert.tickers[:6]) if alert.tickers else "Broad Market"
     urgent = "🚨 BREAKING │ " if alert.is_urgent else ""
     lines = [
         "─" * 74,

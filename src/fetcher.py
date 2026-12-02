@@ -412,15 +412,24 @@ def fetch_intraday_movers(
             if not store.should_alert_mover(display_sym, pct, cooldown_minutes=cooldown_min):
                 continue
 
-            arrow = "surging" if pct > 0 else "sliding"
             sign = "+" if pct > 0 else ""
-            title = f"{display_sym} {arrow} {sign}{pct:.2f}% intraday (${last_price:.2f} vs ${prev_close:.2f} prev close)"
+            if sym == "^VIX":
+                arrow = "spiking" if pct > 0 else "dropping"
+                title = f"{display_sym} {arrow} {sign}{pct:.2f}% intraday ({last_price:.2f} vs {prev_close:.2f} prev close)"
+                summary = (
+                    f"Unusual intraday move detected on VIX (fear index): currently at "
+                    f"{last_price:.2f} ({sign}{pct:.2f}% from prior close {prev_close:.2f}), "
+                    f"crossing your {threshold:.1f}% alert threshold."
+                )
+            else:
+                arrow = "surging" if pct > 0 else "sliding"
+                title = f"{display_sym} {arrow} {sign}{pct:.2f}% intraday (${last_price:.2f} vs ${prev_close:.2f} prev close)"
+                summary = (
+                    f"Unusual intraday move detected on {display_sym}: currently trading at "
+                    f"${last_price:.2f} ({sign}{pct:.2f}% from prior close ${prev_close:.2f}), "
+                    f"crossing your {threshold:.1f}% alert threshold."
+                )
             url = f"https://finance.yahoo.com/quote/{sym}"
-            summary = (
-                f"Unusual intraday move detected on {display_sym}: currently trading at "
-                f"${last_price:.2f} ({sign}{pct:.2f}% from prior close ${prev_close:.2f}), "
-                f"crossing your {threshold:.1f}% alert threshold."
-            )
 
             mover_items.append(
                 NewsItem(

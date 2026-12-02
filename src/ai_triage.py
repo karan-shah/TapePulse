@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from .models import NewsItem, TriagedAlert
-from .rules import build_rule_alert, determine_channel_route
+from .rules import PRIVATE_ENTITIES, build_rule_alert, determine_channel_route, is_public_ticker
 
 logger = logging.getLogger("market_wire.ai_triage")
 
@@ -24,11 +24,13 @@ For EACH input item (matched by "idx"), evaluate:
    - 7-8: Solid market-moving earnings/guidance, notable analyst upgrade/downgrade on major names, meaningful regulatory/FDA/DOJ news, important watchlist development.
    - 1-6: Routine market recap, opinion/commentary, minor PR, clickbait, recycled news, personal finance advice. (Be strict! Most generic articles belong in 3-6.)
 2. category: one of ["MACRO", "EARNINGS", "WATCHLIST", "M&A", "REGULATORY", "MOVER", "BREAKING", "MARKETS"]
-3. sentiment: one of ["BULLISH", "BEARISH", "NEUTRAL"] (for equities / affected ticker)
-4. tickers: array of up to 5 relevant US ticker symbols (uppercase, no $ sign, e.g. ["NVDA", "AMD"]). Empty array if broad macro with no single ticker.
+3. sentiment: one of ["BULLISH", "BEARISH", "NEUTRAL"] (for US equities / affected ticker). Remember inverse indicators: VIX dropping or Treasury yields falling is BULLISH for equities; VIX spiking or yields surging is BEARISH.
+4. tickers: array of ALL relevant US ticker symbols mentioned or directly impacted (up to 6, uppercase, no $ sign, e.g. ["NVDA", "AMD", "AVGO"]). Map every mentioned public company to its ticker. For major private companies central to a headline (e.g. SpaceX, OpenAI, Anthropic), include their proper name too (e.g. ["TSLA", "SpaceX"]). Empty array only for broad macro with no specific company.
 5. headline: crisp, punchy terminal-style headline (max 95 chars, no clickbait, no publisher name).
 6. summary: 1 tight, factual sentence (max 160 chars) adding key numbers/context NOT already in the headline. Leave empty "" if the input adds nothing beyond the headline.
 7. market_impact: 1 short directional takeaway (max 85 chars) explaining why it matters or which sector/tickers react.
+
+DEDUPLICATION RULE: If two or more input items cover the exact same underlying news event from different outlets, include ONLY the single best/most informative idx in "results" and OMIT the duplicate items.
 
 Return ONLY valid JSON with this exact schema:
 {
@@ -174,17 +176,42 @@ def _parse_ai_results(
         if sentiment not in valid_sentiments:
             sentiment = "NEUTRAL"
 
-        raw_tickers = entry.get("tickers", item.tickers)
-        tickers: List[str] = []
-        if isinstance(raw_tickers, list):
-            for t in raw_tickers[:5]:
-                sym = str(t).upper().lstrip("$").strip()
-                if sym and len(sym) <= 6:
-                    tickers.append(sym)
-        if not tickers:
-            tickers = item.tickers
+        raw_tickers = entry.get("tickers", [])
+        merged_tickers: List[str] = []
+        seen_tickers: set[str] = set()
 
-        is_wl = item.is_watchlist_hit or any(t in watchlist_set for t in tickers)
+        def _append_ticker(raw_val: Any) -> None:
+            s = str(raw_val).lstrip("$").strip()
+            if not s or len(s) > 15:
+                return
+            lower = s.lower()
+            if lower in PRIVATE_ENTITIES:
+                normalized = PRIVATE_ENTITIES[lower]
+            elif is_public_ticker(s.upper()):
+                normalized = s.upper()
+            else:
+                # Preserve clean proper name for private entities, skip long phrases
+                if " " in s or len(s) > 12:
+                    return
+                normalized = s
+            key = normalized.lower()
+            if key not in seen_tickers:
+                seen_tickers.add(key)
+                merged_tickers.append(normalized)
+
+        if isinstance(raw_tickers, list):
+            for t in raw_tickers:
+                _append_ticker(t)
+        # Always merge rule-extracted tickers so multi-company headlines never lose detected entities
+        for t in item.tickers:
+            _append_ticker(t)
+
+        merged_tickers.sort(
+            key=lambda s: 0 if s.upper() in watchlist_set else (1 if is_public_ticker(s) else 2)
+        )
+        tickers = merged_tickers[:6]
+
+        is_wl = item.is_watchlist_hit or any(t.upper() in watchlist_set for t in tickers)
         headline = str(entry.get("headline") or item.title).strip()[:140]
         raw_summary = entry.get("summary")
         summary = (str(raw_summary).strip() if raw_summary is not None else item.summary.strip())[:320]

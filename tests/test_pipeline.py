@@ -105,6 +105,19 @@ class TestMarketWirePipeline(unittest.TestCase):
                         "Federal Reserve cuts interest rates by 25 basis points in FOMC move",
                     )
                 )
+                # Cross-outlet rephrased headline (synonyms + different length)
+                store.mark_seen(
+                    "https://www.cnbc.com/nvda-q3",
+                    "Nvidia beats Q3 earnings estimates and raises Q4 guidance on AI chip demand",
+                    "CNBC",
+                    alerted=True,
+                )
+                self.assertTrue(
+                    store.is_duplicate(
+                        "https://www.reuters.com/nvda-earnings",
+                        "Nvidia Q3 earnings beat expectations, lifts Q4 guidance",
+                    )
+                )
                 # Unrelated story should NOT be flagged as duplicate
                 self.assertFalse(
                     store.is_duplicate(
@@ -250,6 +263,117 @@ class TestMarketWirePipeline(unittest.TestCase):
                 url="https://example.com/clickbait",
                 source="Motley Fool",
                 published_at=datetime.now(timezone.utc),
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "state.db"
+            with patch("main.fetch_all_news", return_value=mock_items), patch.dict(
+                os.environ, {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""}, clear=False
+            ):
+                count = run_cycle(
+                    config=self.config,
+                    db_path=db_path,
+                    dry_run=True,
+                    no_ai=True,
+                    skip_movers=True,
+                )
+            self.assertEqual(count, 1)
+
+    def test_vix_inverse_sentiment_for_movers_and_news(self) -> None:
+        vix_drop = NewsItem(
+            item_id="mover-VIX-1",
+            title="VIX dropping -12.18% intraday (19.26 vs 21.93 prev close)",
+            url="https://finance.yahoo.com/quote/%5EVIX",
+            source="Market Wire Movers",
+            published_at=datetime.now(timezone.utc),
+            summary="Unusual intraday move detected on VIX.",
+            feed_category="MOVER",
+            tickers=["VIX"],
+            rule_score=9,
+            is_mover_event=True,
+        )
+        drop_alert = build_rule_alert(vix_drop)
+        self.assertEqual(drop_alert.sentiment, "BULLISH")
+        self.assertIn("bullish", drop_alert.market_impact.lower())
+        self.assertEqual(build_discord_payload(drop_alert)["embeds"][0]["color"], COLOR_BULLISH)
+
+        vix_spike = NewsItem(
+            item_id="mover-VIX-2",
+            title="VIX spiking +15.40% intraday (25.30 vs 21.93 prev close)",
+            url="https://finance.yahoo.com/quote/%5EVIX",
+            source="Market Wire Movers",
+            published_at=datetime.now(timezone.utc),
+            summary="Unusual intraday move detected on VIX.",
+            feed_category="MOVER",
+            tickers=["VIX"],
+            rule_score=9,
+            is_mover_event=True,
+        )
+        spike_alert = build_rule_alert(vix_spike)
+        self.assertEqual(spike_alert.sentiment, "BEARISH")
+        self.assertEqual(build_discord_payload(spike_alert)["embeds"][0]["color"], COLOR_BEARISH)
+
+        vix_headline = NewsItem(
+            item_id="news-vix-1",
+            title="VIX plunges 12% as CPI inflation cools and stocks rally",
+            url="https://example.com/vix-drop",
+            source="CNBC",
+            published_at=datetime.now(timezone.utc),
+        )
+        self.assertEqual(build_rule_alert(score_news_item(vix_headline, self.config)).sentiment, "BULLISH")
+
+    def test_multi_ticker_and_private_entity_extraction(self) -> None:
+        merger_item = NewsItem(
+            item_id="tsla-spacex",
+            title="Key facts: Tesla–SpaceX Merger Vote Hurdle; $626M Megapack Sales, $2B Stake",
+            url="https://example.com/tsla-spacex",
+            source="TradingView",
+            published_at=datetime.now(timezone.utc),
+        )
+        scored = score_news_item(merger_item, self.config)
+        self.assertIn("TSLA", scored.tickers)
+        self.assertIn("SpaceX", scored.tickers)
+
+        payload = build_discord_payload(build_rule_alert(scored))
+        desc = payload["embeds"][0]["description"]
+        self.assertIn("`$TSLA`", desc)
+        self.assertIn("`SpaceX`", desc)
+        self.assertNotIn("`$SpaceX`", desc)
+
+        # Multi-public-ticker extraction without false positives on 'target', 'ups', 'strategy'
+        chip_item = NewsItem(
+            item_id="chips-1",
+            title="Nvidia, AMD, and Broadcom (AVGO) surge as Goldman raises price target and ups AI strategy outlook",
+            url="https://example.com/chips",
+            source="CNBC",
+            published_at=datetime.now(timezone.utc),
+        )
+        chip_tickers = extract_tickers(chip_item, self.config["watchlist"])
+        self.assertIn("NVDA", chip_tickers)
+        self.assertIn("AMD", chip_tickers)
+        self.assertIn("AVGO", chip_tickers)
+        self.assertNotIn("TGT", chip_tickers)
+        self.assertNotIn("UPS", chip_tickers)
+        self.assertNotIn("MSTR", chip_tickers)
+
+    def test_same_cycle_cross_outlet_dedup(self) -> None:
+        from main import run_cycle
+
+        now = datetime.now(timezone.utc)
+        mock_items = [
+            NewsItem(
+                item_id="cnbc-nvda",
+                title="Nvidia beats Q3 earnings estimates and raises Q4 guidance on AI chip demand",
+                url="https://www.cnbc.com/nvda-q3",
+                source="CNBC",
+                published_at=now,
+            ),
+            NewsItem(
+                item_id="reuters-nvda",
+                title="Nvidia Q3 earnings beat expectations and lifts Q4 guidance",
+                url="https://www.reuters.com/nvda-q3",
+                source="Reuters",
+                published_at=now,
             ),
         ]
         with tempfile.TemporaryDirectory() as tmp:
